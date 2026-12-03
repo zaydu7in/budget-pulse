@@ -1,0 +1,59 @@
+name: Project CI
+run-name: Отчёт о расходах за ${{ inputs.month || '2026-11' }}
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      month:
+        description: Месяц отчёта в формате ГГГГ-ММ
+        required: true
+        type: string
+        default: '2026-11'
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: Продемонстрировать месячный отчёт
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      REPORT_MONTH: ${{ inputs.month || '2026-11' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Рассчитать расходы и сформировать файлы
+        run: >-
+          python budget_pulse.py --month "$REPORT_MONTH" --expenses data/expenses.csv
+          --limits data/limits.csv --output build/report
+      - name: Проверить файлы и записать контрольные суммы
+        working-directory: build/report
+        run: |
+          test -s report.md
+          test -s categories.csv
+          sha256sum report.md categories.csv | tee SHA256SUMS.txt
+      - name: Загрузить отчёт, таблицу и контрольные суммы
+        id: artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: budget-report-${{ env.REPORT_MONTH }}
+          path: |
+            build/report/report.md
+            build/report/categories.csv
+            build/report/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 90
+      - name: Показать отчёт и ссылку на архив в Summary
+        env:
+          ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
+        run: |
+          cat build/report/report.md >> "$GITHUB_STEP_SUMMARY"
+          printf '\n[Скачать архив отчёта](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
